@@ -477,11 +477,18 @@ async function renderToday(){
 /* ── 실제 사진 (Pexels 프록시 또는 Openverse) ── */
 const CONFIG={photoProxy:""}; // Cloudflare Worker 주소를 넣으면 Pexels 사용, 비우면 Openverse(키 없음)
 let PH={key:"",items:[],state:"idle"};
-const phQuery=i=>`${MOODS[mood].en} ${BANDS[i].en}`;
+const MOODQ={minimal:"minimalist",casual:"casual",street:"streetwear",feminine:"dress",vintage:"vintage",gorp:"outdoor"};
+const phQueries=i=>{const b=BANDS[i].en,core=b.replace(/ outfit$/,"");return [`${MOODQ[mood]} ${core}`,b,core]};
+const phQuery=i=>phQueries(i).join("|");
 function cacheGet(k){try{const v=JSON.parse(localStorage.getItem("clo-ph:"+k));if(v&&Date.now()-v.t<864e5)return v.items}catch(e){}return null}
 function cacheSet(k,items){try{localStorage.setItem("clo-ph:"+k,JSON.stringify({t:Date.now(),items}))}catch(e){}}
 const httpsOnly=u=>typeof u==="string"&&u.startsWith("https://")?u:"";
-async function fetchPhotos(q){const c=cacheGet(q);if(c)return c;
+async function fetchPhotos(key){const c=cacheGet(key);if(c)return c;
+ const qs=key.split("|"),got=[],seen=new Set();let err=null;
+ for(const q of qs){if(got.length>=6)break;let r=[];try{r=await fetchOne(q)}catch(e){err=e;break}
+  for(const p of r)if(!seen.has(p.id)&&got.length<12){seen.add(p.id);p.q=q;got.push(p)}}
+ if(!got.length&&err)throw err;if(got.length)cacheSet(key,got);return got}
+async function fetchOne(q){
  const ctl=new AbortController(),to=setTimeout(()=>ctl.abort(),9000);let items=[];
  try{
   if(CONFIG.photoProxy){const r=await fetch(`${CONFIG.photoProxy}/photos?q=${encodeURIComponent(q)}`,{signal:ctl.signal});if(!r.ok)throw new Error(r.status);const d=await r.json();
@@ -489,7 +496,7 @@ async function fetchPhotos(q){const c=cacheGet(q);if(c)return c;
   else{const r=await fetch(`https://api.openverse.org/v1/images/?q=${encodeURIComponent(q)}&page_size=12&mature=false&aspect_ratio=tall`,{signal:ctl.signal});if(!r.ok)throw new Error(r.status);const d=await r.json();
    items=(d.results||[]).map(p=>({id:"ov"+p.id,src:httpsOnly(p.thumbnail)||httpsOnly(p.url),full:httpsOnly(p.url),w:p.width,h:p.height,by:String(p.creator||"작가 미상"),byUrl:httpsOnly(p.creator_url),page:httpsOnly(p.foreign_landing_url),alt:String(p.title||""),source:"Openverse",lic:`CC ${String(p.license||"").toUpperCase()} ${String(p.license_version||"")}`.trim()}))}
  }finally{clearTimeout(to)}
- items=items.filter(p=>p.src);if(items.length)cacheSet(q,items);return items}
+ return items.filter(p=>p.src)}
 function syncPhotos(i){const q=phQuery(i);
  if(PH.key!==q){PH={key:q,items:[],state:"loading"};fetchPhotos(q).then(r=>{if(PH.key===q){PH.items=r;PH.state=r.length?"ok":"empty";renderAlbum(i)}}).catch(()=>{if(PH.key===q){PH.state="fail";renderAlbum(i)}})}
  renderAlbum(i)}
@@ -497,6 +504,7 @@ function photoData(p,i){const b=BANDS[i];return {kind:"photo",band:i,mood,r:b.r,
 const phCap=p=>`Photo: ${p.by} · ${p.source}${p.source==="Openverse"?" · "+p.lic:""}`;
 function renderAlbum(i){const m=MOODS[mood];
  $("phNote").textContent={loading:"실제 사진을 불러오는 중이에요. 그동안 샘플 그림을 보여드려요.",fail:"실제 사진을 불러오지 못해 샘플 그림을 보여드려요.",empty:"이 무드의 사진을 찾지 못해 샘플 그림을 보여드려요.",ok:""}[PH.state]||"";
+ if(PH.state==="ok"&&PH.items.some(p=>p.q!==PH.key.split("|")[0]))$("phNote").textContent="이 무드에 맞는 사진이 적어 같은 옷차림 사진을 함께 보여드려요.";
  if(PH.state==="ok"){
   $("album").innerHTML=PH.items.map((p,j)=>{const key="p:"+p.id,on=SAVED.has(key);
    return `<figure class="fig"><button type="button" class="tile" data-popen="${j}" aria-label="${esc(p.alt||m.ko+" 코디 사진")} 크게 보기"><img src="${esc(p.src)}" alt="${esc(p.alt||m.ko+" 코디 사진")}" loading="lazy"${p.w&&p.h?` width="${+p.w}" height="${+p.h}"`:""}></button><button type="button" class="mark" data-psave="${j}" aria-pressed="${on}" aria-label="${on?"저장 해제":"캐비닛에 저장"}">${on?BOOKF:BOOK}</button><figcaption>${esc(p.by)}</figcaption></figure>`}).join("");
